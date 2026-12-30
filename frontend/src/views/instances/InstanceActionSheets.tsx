@@ -43,10 +43,18 @@ export function InstanceNameSheet({
 
   const trimmed = name.trim();
   const formatError = validateInstanceName(trimmed);
+  // 提交开始后，本次改名的目标就是刚提交的新名称；AppState 在返回成功前
+  // 会先刷新实例列表，新名称此时已经出现在 existing 里，若仍拿旧 id 排除
+  // 自己会短暂误报重名。
+  const targetId = busy ? trimmed : instance.id;
+  const target = targetId.toLowerCase();
   const taken =
     !formatError &&
-    trimmed.toLowerCase() !== instance.id.toLowerCase() &&
-    isInstanceNameTaken(trimmed, existing);
+    trimmed.toLowerCase() !== target &&
+    isInstanceNameTaken(
+      trimmed,
+      existing.filter((id) => id.toLowerCase() !== target),
+    );
   const error = formatError || (taken ? t("common.instanceNameTaken") : "");
 
   async function submit(): Promise<void> {
@@ -56,8 +64,11 @@ export function InstanceNameSheet({
       mode === "rename"
         ? await app.renameInstance(instance.id, trimmed)
         : await app.duplicateInstance(instance.id, trimmed);
+    if (ok) {
+      onClose();
+      return;
+    }
     setBusy(false);
-    if (ok) onClose();
   }
 
   return (
@@ -83,6 +94,7 @@ export function InstanceNameSheet({
           type="text"
           value={name}
           autoFocus
+          disabled={busy}
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") void submit();
