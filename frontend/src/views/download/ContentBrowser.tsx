@@ -371,30 +371,34 @@ export function ContentBrowser({
         </div>
 
         <div className="cb-toolbar__row cb-toolbar__row--filters">
-          <span className="cb-label">{t("content.source")}</span>
-          <Select
-            value={source}
-            options={sources}
-            ariaLabel={t("content.sourceLabel")}
-            onChange={(value) => setSource(value as ContentSource)}
-          />
-
-          <span className="cb-label">{t("content.gameVersion")}</span>
-          <Field>
-            <input
-              type="text"
-              placeholder={t("content.loader.any")}
-              value={versionDraft}
-              onChange={(event) => setVersionDraft(event.target.value)}
-              onBlur={commitVersion}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") commitVersion();
-              }}
+          <div className="cb-filter">
+            <span className="cb-label">{t("content.source")}</span>
+            <Select
+              value={source}
+              options={sources}
+              ariaLabel={t("content.sourceLabel")}
+              onChange={(value) => setSource(value as ContentSource)}
             />
-          </Field>
+          </div>
+
+          <div className="cb-filter">
+            <span className="cb-label">{t("content.gameVersion")}</span>
+            <Field>
+              <input
+                type="text"
+                placeholder={t("content.loader.any")}
+                value={versionDraft}
+                onChange={(event) => setVersionDraft(event.target.value)}
+                onBlur={commitVersion}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitVersion();
+                }}
+              />
+            </Field>
+          </div>
 
           {kind === "mod" && (
-            <>
+            <div className="cb-filter">
               <span className="cb-label">{t("content.loader")}</span>
               <Select
                 value={loader}
@@ -405,24 +409,28 @@ export function ContentBrowser({
                   setLoader(value);
                 }}
               />
-            </>
+            </div>
           )}
 
-          <span className="cb-label">{t("content.category")}</span>
-          <Select
-            value={category}
-            options={contentCategoryOptions(categories)}
-            ariaLabel={t("content.category")}
-            onChange={setCategory}
-          />
+          <div className="cb-filter">
+            <span className="cb-label">{t("content.category")}</span>
+            <Select
+              value={category}
+              options={contentCategoryOptions(categories)}
+              ariaLabel={t("content.category")}
+              onChange={setCategory}
+            />
+          </div>
 
-          <span className="cb-label">{t("content.sort")}</span>
-          <Select
-            value={sort}
-            options={contentSortOptions()}
-            ariaLabel={t("content.sort")}
-            onChange={(value) => setSort(value as ContentSort)}
-          />
+          <div className="cb-filter">
+            <span className="cb-label">{t("content.sort")}</span>
+            <Select
+              value={sort}
+              options={contentSortOptions()}
+              ariaLabel={t("content.sort")}
+              onChange={(value) => setSort(value as ContentSort)}
+            />
+          </div>
         </div>
       </div>
 
