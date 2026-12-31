@@ -18,6 +18,7 @@ import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Checkbox, Disclosure, Field, Progress, Select } from "../../ui";
 import { BackgroundPicker } from "./BackgroundPicker";
+import { DialogOpacityRow } from "./DialogOpacityRow";
 import { DownloadSection } from "./DownloadSection";
 import { JavaSection } from "./JavaSection";
 import { LaunchSection } from "./LaunchSection";
@@ -323,6 +324,8 @@ export function SettingsView() {
               {t("common.enable")}
             </Checkbox>
           </SettingRow>
+
+          <DialogOpacityRow />
 
           {/* macOS 的 WKWebView 由系统决定渲染路径，无法由启动器开关控制，不显示该项。 */}
           {!isMac && (
