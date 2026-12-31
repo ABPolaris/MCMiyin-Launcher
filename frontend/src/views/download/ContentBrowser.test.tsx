@@ -77,3 +77,17 @@ describe("远程内容列表行", () => {
     expect(sheetTitle?.textContent).toBe(title);
   });
 });
+
+describe("筛选行", () => {
+  it("模组筛选的标签与控件各自成组，供工具栏整组换行", async () => {
+    await mount();
+    const groups = [
+      ...document.body.querySelectorAll<HTMLElement>(".cb-toolbar__row--filters > .cb-filter"),
+    ];
+    expect(groups).toHaveLength(5);
+    for (const group of groups) {
+      expect(group.querySelector(".cb-label")?.textContent).not.toBe("");
+      expect(group.querySelector(".sel, .field")).not.toBeNull();
+    }
+  });
+});

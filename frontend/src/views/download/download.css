@@ -487,9 +487,21 @@
   font-size: 12.5px;
 }
 
-/* 筛选行的输入框只占固定宽度，把剩余空间留给标签与下拉 */
+/* 筛选行按“标签 + 控件”成组排列，空间不足时整组换行，避免只有输入框被压窄 */
+.cb-toolbar__row--filters {
+  flex-wrap: wrap;
+}
+
+.cb-filter {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+}
+
 .cb-toolbar__row--filters .field {
-  flex: 0 1 120px;
+  flex: 0 0 120px;
+  width: 120px;
 }
 
 .cb-label {
