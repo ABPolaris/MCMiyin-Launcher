@@ -53,6 +53,10 @@ type taskState struct {
 	// cancel 取消当前运行；finished 在当前运行的 goroutine 完全退出后关闭。
 	cancel   context.CancelFunc
 	finished chan struct{}
+	// busy 表示该任务正有一次控制切换（暂停 / 恢复 / 重新下载 / 取消 / 移除）在进行。
+	// 切换要等旧的运行真正退出后才写入目标状态，期间其它控制操作一律被拒绝——
+	// 否则新的运行会在旧运行还在收尾时启动，两代并发操作同一份 .part 与 sidecar。
+	busy bool
 }
 
 // NewManager 创建下载管理器并读取 <dataDir>/downloads.json 里的历史任务。
@@ -241,21 +245,29 @@ func (m *Manager) Pause(id string) error {
 		m.mu.Unlock()
 		return taskNotFound(id)
 	}
+	if ts.busy {
+		m.mu.Unlock()
+		return controlBusyError(id)
+	}
 	if ts.task.Status != StatusRunning || ts.cancel == nil {
 		status := ts.task.Status
 		m.mu.Unlock()
 		return fmt.Errorf("任务当前不可暂停（状态：%s）", status)
 	}
-	cancel, finished := ts.cancel, ts.finished
-	ts.gen = 0
-	ts.cancel = nil
-	ts.finished = nil
-	ts.task.Status = StatusPaused
-	ts.task.Error = ""
-	task := ts.task
+	ts.busy = true
+	cancel, finished := takeRunLocked(ts)
+	// 先不改状态：等旧运行真正退出后再写成 paused。期间由 busy 挡住其它控制操作，
+	// 否则 Resume / Redownload 在旧运行收尾期间就能开出新运行。
 	m.mu.Unlock()
 
 	interruptRun(cancel, finished)
+
+	m.mu.Lock()
+	ts.task.Status = StatusPaused
+	ts.task.Error = ""
+	ts.busy = false
+	task := ts.task
+	m.mu.Unlock()
 
 	m.publish(task)
 	return nil
@@ -272,6 +284,10 @@ func (m *Manager) Resume(id string) error {
 	if !ok {
 		m.mu.Unlock()
 		return taskNotFound(id)
+	}
+	if ts.busy {
+		m.mu.Unlock()
+		return controlBusyError(id)
 	}
 	switch ts.task.Status {
 	case StatusPaused, StatusFailed:
@@ -300,32 +316,46 @@ func (m *Manager) Redownload(id string) error {
 		m.mu.Unlock()
 		return taskNotFound(id)
 	}
+	if ts.busy {
+		m.mu.Unlock()
+		return controlBusyError(id)
+	}
+	ts.busy = true
 	cancel, finished := takeRunLocked(ts)
 	dest := ts.task.Destination
-	ts.task.Status = StatusPaused
-	ts.task.Done = 0
-	ts.task.Total = -1
-	ts.task.Error = ""
 	m.mu.Unlock()
 
 	interruptRun(cancel, finished)
 
-	// 等旧运行完全退出后再清暂存，避免与正在收尾的下载冲突。
-	if err := discardStaging(dest); err != nil {
+	// 收尾失败时停在 paused 并释放控制权，避免任务卡在切换中。
+	stopPaused := func() {
+		m.mu.Lock()
+		ts.task.Status = StatusPaused
+		ts.task.Error = ""
+		ts.busy = false
+		m.mu.Unlock()
 		m.emitPaused(ts)
+	}
+	if err := discardStaging(dest); err != nil {
+		stopPaused()
 		return fmt.Errorf("清理暂存文件失败: %w", err)
 	}
 	if err := os.Remove(dest); err != nil && !errors.Is(err, os.ErrNotExist) {
-		m.emitPaused(ts)
+		stopPaused()
 		return fmt.Errorf("删除旧文件 %s 失败: %w", dest, err)
 	}
 
 	m.mu.Lock()
 	if cur, exists := m.tasks[id]; !exists || cur != ts {
+		ts.busy = false
 		m.mu.Unlock()
 		return fmt.Errorf("任务已被移除：%s", id)
 	}
+	ts.task.Done = 0
+	ts.task.Total = -1
+	ts.task.Error = ""
 	m.beginLocked(ts)
+	ts.busy = false
 	task := ts.task
 	m.mu.Unlock()
 
@@ -346,16 +376,25 @@ func (m *Manager) Cancel(id string) error {
 		m.mu.Unlock()
 		return taskNotFound(id)
 	}
+	if ts.busy {
+		m.mu.Unlock()
+		return controlBusyError(id)
+	}
+	ts.busy = true
 	cancel, finished := takeRunLocked(ts)
 	dest := ts.task.Destination
-	ts.task.Status = StatusCanceled
-	ts.task.Error = ""
-	task := ts.task
 	m.mu.Unlock()
 
 	interruptRun(cancel, finished)
 
 	stagingErr := discardStaging(dest)
+
+	m.mu.Lock()
+	ts.task.Status = StatusCanceled
+	ts.task.Error = ""
+	ts.busy = false
+	task := ts.task
+	m.mu.Unlock()
 
 	m.publish(task)
 
@@ -378,6 +417,11 @@ func (m *Manager) Remove(id string) error {
 		m.mu.Unlock()
 		return taskNotFound(id)
 	}
+	if ts.busy {
+		m.mu.Unlock()
+		return controlBusyError(id)
+	}
+	ts.busy = true
 	cancel, finished := takeRunLocked(ts)
 	dest := ts.task.Destination
 	completed := ts.task.Status == StatusCompleted
@@ -429,6 +473,11 @@ func (m *Manager) Get(id string) (Task, bool) {
 // taskNotFound 返回统一的「任务不存在」错误。
 func taskNotFound(id string) error {
 	return fmt.Errorf("下载任务不存在：%s", id)
+}
+
+// controlBusyError 表示任务正处在另一次控制切换中，本次控制操作被拒绝。
+func controlBusyError(id string) error {
+	return fmt.Errorf("任务正在切换状态：%s", id)
 }
 
 // takeRunLocked 取走任务当前的运行凭据并把代号清零，使旧 goroutine 的
