@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -21,8 +22,14 @@ func TestDefault(t *testing.T) {
 	if !s.CustomCursor {
 		t.Error("CustomCursor 缺省应为 true")
 	}
+	if want := runtime.GOOS == "windows"; s.LauncherGPUAcceleration != want {
+		t.Errorf("LauncherGPUAcceleration = %t，期望 %t（Windows 默认开启，其余平台默认关闭）", s.LauncherGPUAcceleration, want)
+	}
 	if s.Background != "random" {
 		t.Errorf("Background = %q，期望 random", s.Background)
+	}
+	if s.DialogOpacity != 80 {
+		t.Errorf("DialogOpacity = %d，期望 80", s.DialogOpacity)
 	}
 	if want := filepath.Join(filepath.Dir(dir), ".minecraft"); s.GameDir != want {
 		t.Errorf("GameDir = %q，期望 %q", s.GameDir, want)
@@ -143,6 +150,9 @@ func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
 	if !got.CustomCursor {
 		t.Error("custom_cursor 缺字段时应保留默认 true")
 	}
+	if want := runtime.GOOS == "windows"; got.LauncherGPUAcceleration != want {
+		t.Errorf("launcher_gpu_acceleration 缺字段时应保留平台默认值 %t，实际 %t", want, got.LauncherGPUAcceleration)
+	}
 	if !got.Network.UseMirrors {
 		t.Error("use_mirrors 缺字段时应保留默认 true")
 	}
@@ -151,6 +161,9 @@ func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
 	}
 	if got.Background != "random" {
 		t.Errorf("Background = %q，期望缺省 random", got.Background)
+	}
+	if got.DialogOpacity != 80 {
+		t.Errorf("dialog_opacity 缺字段时应保留默认 80，实际 %d", got.DialogOpacity)
 	}
 	if !got.AutoMemory {
 		t.Error("auto_memory 缺字段时应保留默认 true")
@@ -189,6 +202,38 @@ func TestLoadExplicitFalseIsPreserved(t *testing.T) {
 	}
 	if got.Network.ReceivePrereleaseUpdates {
 		t.Error("receive_prerelease_updates 应为 false")
+	}
+}
+
+// LauncherGPUAcceleration 显式写入 true / false 都要原样往返；缺字段的平台默认值
+// 由 TestDefault 与 TestLoadMissingFieldsKeepDefaults 覆盖。
+func TestLauncherGPUAccelerationRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	for _, want := range []bool{true, false} {
+		raw := `{"launcher_gpu_acceleration":true}`
+		if !want {
+			raw = `{"launcher_gpu_acceleration":false}`
+		}
+		writeRaw(t, dir, raw)
+
+		got, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load 出错: %v", err)
+		}
+		if got.LauncherGPUAcceleration != want {
+			t.Fatalf("显式 launcher_gpu_acceleration=%t 被覆盖为 %t", want, got.LauncherGPUAcceleration)
+		}
+
+		if err := Save(dir, got); err != nil {
+			t.Fatalf("Save 出错: %v", err)
+		}
+		back, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load 出错: %v", err)
+		}
+		if back.LauncherGPUAcceleration != want {
+			t.Errorf("launcher_gpu_acceleration=%t 往返后变成 %t", want, back.LauncherGPUAcceleration)
+		}
 	}
 }
 
@@ -326,6 +371,7 @@ func TestSaveRoundTrip(t *testing.T) {
 		Language:         LanguageEnglish,
 		CustomCursor:     false,
 		Background:       "wallpaper-2021",
+		DialogOpacity:    65,
 		GameDir:          filepath.Join(dir, "custom-game"),
 		JavaPath:         filepath.Join(dir, "jdk17", "bin", "java.exe"),
 		AutoMemory:       true,
@@ -480,7 +526,7 @@ func TestSaveWritesReadableJSON(t *testing.T) {
 		t.Fatalf("落盘内容不是合法 JSON:\n%s", data)
 	}
 	text := string(data)
-	for _, want := range []string{`"theme"`, `"custom_cursor"`, `"auto_memory"`, `"max_memory_mb"`, `"use_mirrors"`, `"receive_prerelease_updates"`, `"game_filter"`} {
+	for _, want := range []string{`"theme"`, `"custom_cursor"`, `"launcher_gpu_acceleration"`, `"auto_memory"`, `"max_memory_mb"`, `"use_mirrors"`, `"receive_prerelease_updates"`, `"game_filter"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("落盘 JSON 缺少字段 %s:\n%s", want, text)
 		}
@@ -643,6 +689,42 @@ func TestNormalize(t *testing.T) {
 			check: func(t *testing.T, got Settings) {
 				if got.MaxMemoryMB != 8192 {
 					t.Errorf("MaxMemoryMB = %d，期望 8192", got.MaxMemoryMB)
+				}
+			},
+		},
+		{
+			name: "弹窗不透明度为 0 回退默认",
+			in:   Settings{DialogOpacity: 0},
+			check: func(t *testing.T, got Settings) {
+				if got.DialogOpacity != defaultDialogOpacity {
+					t.Errorf("DialogOpacity = %d，期望 %d", got.DialogOpacity, defaultDialogOpacity)
+				}
+			},
+		},
+		{
+			name: "弹窗不透明度低于下限时钳制",
+			in:   Settings{DialogOpacity: 20},
+			check: func(t *testing.T, got Settings) {
+				if got.DialogOpacity != minDialogOpacity {
+					t.Errorf("DialogOpacity = %d，期望 %d", got.DialogOpacity, minDialogOpacity)
+				}
+			},
+		},
+		{
+			name: "弹窗不透明度高于上限时钳制",
+			in:   Settings{DialogOpacity: 150},
+			check: func(t *testing.T, got Settings) {
+				if got.DialogOpacity != maxDialogOpacity {
+					t.Errorf("DialogOpacity = %d，期望 %d", got.DialogOpacity, maxDialogOpacity)
+				}
+			},
+		},
+		{
+			name: "弹窗不透明度合法值保留",
+			in:   Settings{DialogOpacity: 65},
+			check: func(t *testing.T, got Settings) {
+				if got.DialogOpacity != 65 {
+					t.Errorf("DialogOpacity = %d，期望 65", got.DialogOpacity)
 				}
 			},
 		},

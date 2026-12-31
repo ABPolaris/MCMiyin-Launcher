@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -616,4 +617,66 @@ func TestManagerConcurrentControl(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// TestManagerPauseWaitsForOldRunBeforeExposingPaused 断言 Pause 只有在旧的那次
+// 运行真正退出后才会把任务暴露成 paused。
+//
+// 修复前 Pause 一拿到锁就把状态写成 paused、解锁之后才等旧运行收尾，Resume
+// 因此能在旧 goroutine 还活着时开出新一轮；两代运行并发操作同一份 .part 与
+// sidecar（单线程还会 O_TRUNC 清空 .part），下一次分片续传便会按过期进度跳过
+// 尚未写入的区间，最终留下长度正确但内容空洞的文件——macOS 上
+// TestManagerConcurrentControl 的「内容不一致」即由此而来。
+func TestManagerPauseWaitsForOldRunBeforeExposingPaused(t *testing.T) {
+	data := randomBytes(2 << 20)
+	srv := newTestServer(t, data, true)
+	srv.rate = 512 << 10
+
+	dir := t.TempDir()
+	m := NewManager(dir, Settings{Enabled: true, Threads: 4, ChunkSize: 256 << 10, Retries: 1})
+	dest := filepath.Join(dir, "pause-boundary.bin")
+	task, err := m.AddCustom(srv.URL(), dest)
+	if err != nil {
+		t.Fatalf("AddCustom 失败: %v", err)
+	}
+	waitFor(t, 20*time.Second, "下载推进到一部分", func() bool {
+		cur, ok := m.Get(task.ID)
+		return ok && cur.Done > 0
+	})
+
+	m.mu.Lock()
+	oldRun := m.tasks[task.ID].finished
+	m.mu.Unlock()
+
+	pauseDone := make(chan struct{})
+	go func() {
+		_ = m.Pause(task.ID)
+		close(pauseDone)
+	}()
+
+	// 反复尝试 Resume：只要它成功，旧的那次运行就必须已经退出（finished 已关闭）。
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if err := m.Resume(task.ID); err == nil {
+			select {
+			case <-oldRun:
+			default:
+				t.Fatal("旧运行尚未退出，Resume 就开出了新一轮（Pause 提前暴露了 paused）")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等待 Pause 完成超时")
+		}
+		runtime.Gosched()
+	}
+	<-pauseDone
+
+	waitFor(t, 30*time.Second, "恢复后下载完成", func() bool {
+		cur, ok := m.Get(task.ID)
+		return ok && cur.Status == StatusCompleted
+	})
+	if got := mustReadFile(t, dest); !bytes.Equal(got, data) {
+		t.Fatal("恢复后的内容不一致")
+	}
 }

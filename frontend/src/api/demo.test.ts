@@ -107,6 +107,7 @@ describe("演示后端", () => {
     expect(settings.custom_cursor).toBe(true);
     expect(settings.theme).toBe("dark");
     expect(settings.background).toBe(BACKGROUND_RANDOM);
+    expect(settings.dialog_opacity).toBe(80);
   });
 
   it("checkUpdate 默认只报正式版", async () => {
@@ -267,9 +268,26 @@ describe("设置兜底", () => {
     expect(normalizeSettings({ auto_memory: null }).auto_memory).toBe(true);
   });
 
+  it("启动器硬件加速缺省回退关闭，布尔值原样保留", () => {
+    expect(defaultSettings().launcher_gpu_acceleration).toBe(false);
+    expect(normalizeSettings({ launcher_gpu_acceleration: true }).launcher_gpu_acceleration).toBe(true);
+    expect(normalizeSettings({ launcher_gpu_acceleration: false }).launcher_gpu_acceleration).toBe(false);
+    expect(normalizeSettings({ launcher_gpu_acceleration: "yes" }).launcher_gpu_acceleration).toBe(false);
+    expect(normalizeSettings({ launcher_gpu_acceleration: null }).launcher_gpu_acceleration).toBe(false);
+  });
+
   it("null / 非对象一律退回缺省设置", () => {
     expect(normalizeSettings(null).theme).toBe("dark");
     expect(normalizeSettings(undefined).network.use_mirrors).toBe(true);
+  });
+
+  it("弹窗不透明度缺省 80，越界钳制，非法值回退", () => {
+    expect(normalizeSettings({}).dialog_opacity).toBe(80);
+    expect(normalizeSettings({ dialog_opacity: 65 }).dialog_opacity).toBe(65);
+    expect(normalizeSettings({ dialog_opacity: 150 }).dialog_opacity).toBe(100);
+    expect(normalizeSettings({ dialog_opacity: 20 }).dialog_opacity).toBe(50);
+    expect(normalizeSettings({ dialog_opacity: 0 }).dialog_opacity).toBe(80);
+    expect(normalizeSettings({ dialog_opacity: "nonsense" }).dialog_opacity).toBe(80);
   });
 });
 
