@@ -392,6 +392,60 @@ func TestCurseForgeVersions(t *testing.T) {
 	}
 }
 
+// TestVersionsNewestFirst 断言两个来源都统一按发布时间降序返回，
+// 同时覆盖时间相同保持原顺序、无法解析的时间排在末尾。
+func TestVersionsNewestFirst(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/project/modrinth-project/version", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"id": "modrinth-old", "date_published": "2025-01-01T00:00:00Z"},
+			{"id": "modrinth-new", "date_published": "2025-03-01T00:00:00.5Z"},
+			{"id": "modrinth-bad", "date_published": "not-a-date"},
+			{"id": "modrinth-tie-a", "date_published": "2025-02-01T00:00:00Z"},
+			{"id": "modrinth-tie-b", "date_published": "2025-02-01T00:00:00Z"},
+		})
+	})
+	mux.HandleFunc("/mods/238222/files", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": 1, "fileName": "curse-old.jar", "fileDate": "2025-01-01T00:00:00Z"},
+				{"id": 2, "fileName": "curse-new.jar", "fileDate": "2025-03-01T00:00:00.00Z"},
+				{"id": 3, "fileName": "curse-mid.jar", "fileDate": "2025-02-01T00:00:00Z"},
+			},
+			"pagination": map[string]any{"index": 0, "pageSize": 50, "resultCount": 3, "totalCount": 3},
+		})
+	})
+	_, client := newModrinthServer(t, mux)
+
+	modrinth, err := client.Versions(context.Background(), VersionsRequest{
+		Source: SourceModrinth, Kind: KindMod, ProjectID: "modrinth-project",
+	})
+	if err != nil {
+		t.Fatalf("Modrinth Versions 失败: %v", err)
+	}
+	if got, want := versionIDsString(modrinth), "modrinth-new,modrinth-tie-a,modrinth-tie-b,modrinth-old,modrinth-bad"; got != want {
+		t.Errorf("Modrinth 版本顺序 = %q，期望 %q", got, want)
+	}
+
+	curseforge, err := client.Versions(context.Background(), VersionsRequest{
+		Source: SourceCurseForge, Kind: KindMod, ProjectID: "238222",
+	})
+	if err != nil {
+		t.Fatalf("CurseForge Versions 失败: %v", err)
+	}
+	if got, want := versionIDsString(curseforge), "2,3,1"; got != want {
+		t.Errorf("CurseForge 版本顺序 = %q，期望 %q", got, want)
+	}
+}
+
+func versionIDsString(versions []Version) string {
+	ids := make([]string, len(versions))
+	for i, version := range versions {
+		ids[i] = version.ID
+	}
+	return strings.Join(ids, ",")
+}
+
 // TestCurseForgeInstall 断言 CurseForge 文件安装，以及没有下载地址时的错误。
 func TestCurseForgeInstall(t *testing.T) {
 	mux := http.NewServeMux()

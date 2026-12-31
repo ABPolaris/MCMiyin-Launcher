@@ -22,6 +22,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -291,12 +292,50 @@ func (c *Client) Versions(ctx context.Context, req VersionsRequest) ([]Version, 
 		return nil, errors.New("未指定项目 id")
 	}
 
+	var versions []Version
 	switch source {
 	case SourceModrinth:
-		return c.versionsModrinth(ctx, req, kind, projectID)
+		versions, err = c.versionsModrinth(ctx, req, kind, projectID)
 	default:
-		return c.versionsCurseForge(ctx, req, projectID)
+		versions, err = c.versionsCurseForge(ctx, req, projectID)
 	}
+	if err != nil {
+		return nil, err
+	}
+	// 两个来源的接口顺序不同（Modrinth 当前是旧到新，CurseForge 通常新到旧），
+	// 前端直接按返回顺序渲染；在这里统一成发布时间降序。
+	sortVersionsNewestFirst(versions)
+	return versions, nil
+}
+
+// sortVersionsNewestFirst 按发布时间降序排列版本列表。
+//
+// 发布时间用 RFC3339 解析后比较，避免依赖字符串格式；无法解析的条目放在末尾，
+// 时间相同的条目保持来源返回的相对顺序。
+func sortVersionsNewestFirst(versions []Version) {
+	sort.SliceStable(versions, func(i, j int) bool {
+		ti, okI := parseVersionDate(versions[i].DatePublished)
+		tj, okJ := parseVersionDate(versions[j].DatePublished)
+		switch {
+		case okI && okJ:
+			return ti.After(tj)
+		case okI:
+			return true
+		case okJ:
+			return false
+		default:
+			return false
+		}
+	})
+}
+
+// parseVersionDate 解析来源返回的发布时间；解析失败时返回 false。
+func parseVersionDate(value string) (time.Time, bool) {
+	parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(value))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
 }
 
 // Install 下载并安装一个远程内容的指定版本到 dir。
